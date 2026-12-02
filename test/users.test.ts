@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { getMe, replaceProfile, resetProfile, updateProfile } from "../lib/api/users";
+import { getMe, replaceProfile, resetProfile, updateProfile, updateSubscription } from "../lib/api/users";
 import type { TransportDeps } from "../lib/api/client";
 
 const BASE = "https://api.example.test/api";
@@ -72,5 +72,21 @@ describe("users API: endpoint contracts", () => {
     await resetProfile(deps(fetchImpl));
     assert.equal(seen[0].url, `${BASE}/users/me/profile`);
     assert.equal(seen[0].init.method, "DELETE");
+  });
+
+  it("PATCH /users/me/subscription sends the development toggle", async () => {
+    const subscription = {
+      plan: "paid",
+      status: "active",
+      active: true,
+      currentPeriodStart: "2026-02-02T12:00:00.000Z",
+      currentPeriodEnd: null,
+    };
+    const { seen, fetchImpl } = stubFetch(() => json({ subscription }));
+    const result = await updateSubscription({ active: true }, deps(fetchImpl));
+    assert.equal(result.subscription.active, true);
+    assert.equal(seen[0].url, `${BASE}/users/me/subscription`);
+    assert.equal(seen[0].init.method, "PATCH");
+    assert.deepEqual(JSON.parse(String(seen[0].init.body)), { active: true });
   });
 });

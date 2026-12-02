@@ -78,6 +78,7 @@ const {
   resetUserProfile,
   shouldRetryRead,
   updateUserProfile,
+  updateUserSubscription,
 } = pantry;
 const { scopesForMutation } = appData;
 
@@ -340,6 +341,27 @@ describe("profile PATCH vs DELETE-reset", () => {
     const call = lastCall();
     assert.equal(call.init.method, "DELETE");
     assert.equal(call.init.body, undefined);
+  });
+
+  it("toggles the development subscription and reads active back", async () => {
+    installFetch(async () =>
+      jsonResponse({
+        subscription: {
+          plan: "paid",
+          status: "active",
+          active: true,
+          currentPeriodStart: "2026-02-02T12:00:00.000Z",
+          currentPeriodEnd: null,
+        },
+      }),
+    );
+    const updated = await updateUserSubscription(true);
+    assert.equal(updated.active, true);
+    assert.equal(updated.plan, "paid");
+    const call = lastCall();
+    assert.equal(call.init.method, "PATCH");
+    assert.match(call.url, /\/api\/users\/me\/subscription$/);
+    assert.deepEqual(JSON.parse(String(call.init.body)), { active: true });
   });
 
   it("reads identity with name and email", async () => {

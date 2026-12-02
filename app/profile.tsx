@@ -1,10 +1,3 @@
-/**
- * Profile screen: read-only identity (name/email) plus editable timezone,
- * dietary preferences, and excluded ingredients. PATCH vs DELETE-reset on
- * preferences with confirmation. No preferencesJson editor. Currency and
- * locale stay fixed at USD / en-US.
- */
-
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -14,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -28,8 +22,10 @@ import {
   getCurrentUser,
   resetUserProfile,
   updateUserProfile,
+  updateUserSubscription,
   type CurrentUser,
   type UserProfile,
+  type UserSubscription,
 } from "../lib/api/pantry";
 import { colors, radii } from "../constants/app-theme";
 
@@ -56,6 +52,9 @@ export default function ProfileScreen() {
   const [timezone, setTimezone] = useState("");
   const [dietary, setDietary] = useState("");
   const [excluded, setExcluded] = useState("");
+  const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [subscriptionSaving, setSubscriptionSaving] = useState(false);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
 
   const applyProfile = (profile: UserProfile) => {
     setTimezone(profile.timezone);
@@ -76,15 +75,12 @@ export default function ProfileScreen() {
         if (controller.signal.aborted) return;
         setUser(current);
         applyProfile(current.profile);
+        setSubscription(current.subscription);
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         if (err instanceof Error && err.name === "AbortError") return;
-        setError(
-          err instanceof ApiError
-            ? err.message
-            : "Couldn't load your profile. Try again.",
-        );
+        setError(err instanceof ApiError ? err.message : "Couldn't load your profile. Try again.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -100,7 +96,7 @@ export default function ProfileScreen() {
     try {
       const updated = await updateUserProfile(
         {
-          timezone: timezone.trim(),
+          timezone: timezone.trim() || "UTC",
           dietaryPreferences: splitList(dietary),
           excludedIngredients: splitList(excluded),
         },
@@ -112,9 +108,7 @@ export default function ProfileScreen() {
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       setSaveError(
-        err instanceof ApiError
-          ? err.message
-          : "Couldn't save your profile. Try again.",
+        err instanceof ApiError ? err.message : "Couldn't save your profile. Try again.",
       );
     } finally {
       setSaving(false);
@@ -141,15 +135,14 @@ export default function ProfileScreen() {
                 if (controller.signal.aborted) return;
                 setUser(current);
                 applyProfile(current.profile);
+                setSubscription(current.subscription);
                 invalidateFor("profile-mutation");
               })
               .catch((err: unknown) => {
                 if (controller.signal.aborted) return;
                 if (err instanceof Error && err.name === "AbortError") return;
                 setSaveError(
-                  err instanceof ApiError
-                    ? err.message
-                    : "Couldn't reset preferences. Try again.",
+                  err instanceof ApiError ? err.message : "Couldn't reset preferences. Try again.",
                 );
               })
               .finally(() => {
@@ -159,6 +152,23 @@ export default function ProfileScreen() {
         },
       ],
     );
+  };
+
+  const toggleSubscription = async (active: boolean) => {
+    setSubscriptionSaving(true);
+    setSubscriptionError(null);
+    const controller = new AbortController();
+    try {
+      const updated = await updateUserSubscription(active, controller.signal);
+      setSubscription(updated);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      setSubscriptionError(
+        err instanceof ApiError ? err.message : "Couldn't update your plan. Try again.",
+      );
+    } finally {
+      setSubscriptionSaving(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -221,9 +231,7 @@ export default function ProfileScreen() {
           <Text style={styles.heading} accessibilityRole="header">
             Profile
           </Text>
-          <Text style={styles.subtitle}>
-            Your details and food preferences.
-          </Text>
+          <Text style={styles.subtitle}>Your details and food preferences.</Text>
 
           {loading ? (
             <View style={styles.stateCard}>
@@ -298,6 +306,51 @@ export default function ProfileScreen() {
               </View>
 
               <View style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Text style={styles.cardTitle}>Plan</Text>
+                  <View style={[styles.lockBadge, subscription?.active && styles.paidBadge]}>
+                    <Text
+                      style={[styles.lockBadgeText, subscription?.active && styles.paidBadgeText]}
+                      testID="profile-plan"
+                    >
+                      {subscription?.active ? "Paid" : "Free"}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.planDetail}>
+                  {subscription?.active ? "Your paid plan is active." : "You are on the free plan."}
+                </Text>
+                <View style={styles.planRow}>
+                  <View style={styles.planCopy}>
+                    <Text style={styles.planLabel}>Active subscription</Text>
+                    <Text style={styles.planHint}>
+                      Development switch. Turning this on does not charge you.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={subscription?.active ?? false}
+                    onValueChange={(value) => {
+                      void toggleSubscription(value);
+                    }}
+                    disabled={subscriptionSaving || loading}
+                    trackColor={{ false: colors.track, true: colors.primary }}
+                    thumbColor={colors.surface}
+                    ios_backgroundColor={colors.track}
+                    accessibilityLabel="Active paid plan"
+                    testID="profile-subscription"
+                  />
+                </View>
+                {subscriptionSaving ? <Text style={styles.planHint}>Updating plan…</Text> : null}
+                {subscriptionError ? (
+                  <View style={styles.saveErrorBanner}>
+                    <Text style={styles.saveErrorText} role="alert">
+                      {subscriptionError}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.card}>
                 <Text style={styles.cardTitle}>Preferences</Text>
 
                 <View style={styles.field}>
@@ -316,9 +369,7 @@ export default function ProfileScreen() {
                 </View>
 
                 <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Dietary preferences (comma-separated)
-                  </Text>
+                  <Text style={styles.label}>Dietary preferences (comma-separated)</Text>
                   <TextInput
                     style={styles.input}
                     value={dietary}
@@ -333,9 +384,7 @@ export default function ProfileScreen() {
                 </View>
 
                 <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Excluded ingredients (comma-separated)
-                  </Text>
+                  <Text style={styles.label}>Excluded ingredients (comma-separated)</Text>
                   <TextInput
                     style={styles.input}
                     value={excluded}
@@ -523,6 +572,37 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     textTransform: "uppercase",
     color: colors.primary,
+  },
+  paidBadge: {
+    backgroundColor: colors.primary,
+  },
+  paidBadgeText: {
+    color: colors.surface,
+  },
+  planDetail: {
+    fontSize: 15,
+    lineHeight: 21,
+    fontWeight: "600",
+    color: colors.text,
+  },
+  planRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  planCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  planLabel: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: colors.text,
+  },
+  planHint: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.muted,
   },
   identityRow: {
     flexDirection: "row",

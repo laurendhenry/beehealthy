@@ -18,9 +18,10 @@
  * - POST   /pantry/:id/remove     204, no body
  * - DELETE /pantry/:id/remove     204 alias of the above
  * - GET    /basket/summary        optional date-only from/to
- * - GET    /users/me              {id,name,email,image,profile}
+ * - GET    /users/me              {id,name,email,image,profile,subscription}
  * - PATCH  /users/me/profile      partial update, preserves omitted fields
  * - DELETE /users/me/profile      204 preference reset, not account deletion
+ * - PATCH  /users/me/subscription development plan toggle `{active:boolean}`
  *
  * NOTE (ownership): the three user/profile functions below live here only
  * until Agent A's `lib/api/users.ts` lands; that module may re-export them
@@ -77,10 +78,7 @@ export class ApiError extends Error {
 
 /** True when the failure means the mutation outcome on the server is unknown. */
 export function isUnknownOutcome(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    (error.code === "TIMEOUT" || error.code === "NETWORK_ERROR")
-  );
+  return error instanceof ApiError && (error.code === "TIMEOUT" || error.code === "NETWORK_ERROR");
 }
 
 export function isInvalidCursor(error: unknown): boolean {
@@ -99,9 +97,7 @@ export type CookieProvider = () => Promise<string | null>;
  * Kept as a thin compatibility shim; the API origin is configured once via
  * `EXPO_PUBLIC_API_ORIGIN` in `lib/config.ts` and is not overridable here.
  */
-export function configureApi(options: {
-  getCookieHeader?: CookieProvider | null;
-}): void {
+export function configureApi(options: { getCookieHeader?: CookieProvider | null }): void {
   if (options.getCookieHeader !== undefined) {
     configureTransport({ cookieProvider: options.getCookieHeader ?? undefined });
   }
@@ -196,10 +192,7 @@ function toAppApiError(error: TransportApiError): ApiError {
  * `ApiError` into this module's long-standing app error taxonomy. Hooks rely
  * on `instanceof ApiError` and codes such as UNAUTHORIZED/INVALID_CURSOR.
  */
-export async function apiRequest<T>(
-  path: string,
-  options: ApiRequestOptions = {},
-): Promise<T> {
+export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   try {
     const payload = await transportApiRequest<T>(path, options);
     // The canonical transport returns `{ __nonJsonText }` for a 2xx response
@@ -227,9 +220,7 @@ export async function apiRequest<T>(
 }
 
 /** Encode a flat query object, skipping undefined/null/empty values. */
-export function buildQuery(
-  params: Record<string, string | number | undefined | null>,
-): string {
+export function buildQuery(params: Record<string, string | number | undefined | null>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === null || value === "") continue;
@@ -292,12 +283,29 @@ export type UserProfile = {
   preferencesJson: Record<string, unknown>;
 };
 
+export type UserSubscription = {
+  plan: "free" | "paid";
+  status: "inactive" | "active";
+  active: boolean;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+};
+
+const INACTIVE_SUBSCRIPTION: UserSubscription = {
+  plan: "free",
+  status: "inactive",
+  active: false,
+  currentPeriodStart: null,
+  currentPeriodEnd: null,
+};
+
 export type CurrentUser = {
   id: string;
   name: string;
   email: string;
   image: string | null;
   profile: UserProfile;
+  subscription: UserSubscription;
 };
 
 function assertRecord(value: unknown, what: string): Record<string, unknown> {
@@ -337,6 +345,21 @@ function assertBasketSummary(value: unknown): BasketSummary {
   return value as BasketSummary;
 }
 
+function assertSubscription(value: unknown): UserSubscription {
+  if (!isRecord(value)) return INACTIVE_SUBSCRIPTION;
+  const plan = value["plan"] === "paid" ? "paid" : "free";
+  const status = value["status"] === "active" ? "active" : "inactive";
+  return {
+    plan,
+    status,
+    active: value["active"] === true,
+    currentPeriodStart:
+      typeof value["currentPeriodStart"] === "string" ? value["currentPeriodStart"] : null,
+    currentPeriodEnd:
+      typeof value["currentPeriodEnd"] === "string" ? value["currentPeriodEnd"] : null,
+  };
+}
+
 function assertCurrentUser(value: unknown): CurrentUser {
   const row = assertRecord(value, "user");
   if (
@@ -346,7 +369,8 @@ function assertCurrentUser(value: unknown): CurrentUser {
   ) {
     throw new ApiError("GATEWAY_ERROR", "Unexpected user response shape.");
   }
-  return value as CurrentUser;
+  const user = value as CurrentUser;
+  return { ...user, subscription: assertSubscription(row["subscription"]) };
 }
 
 function assertProfile(value: unknown): UserProfile {
@@ -374,16 +398,14 @@ export async function listPantry(
     cursor: options.cursor ?? undefined,
     status: options.status ?? "available",
   });
-  const raw = await apiRequest<{ items: unknown; nextCursor?: unknown }>(
-    `/pantry${query}`,
-    { signal: options.signal ?? null },
-  );
+  const raw = await apiRequest<{ items: unknown; nextCursor?: unknown }>(`/pantry${query}`, {
+    signal: options.signal ?? null,
+  });
   const page = assertRecord(raw, "pantry list");
   const items = Array.isArray(page["items"]) ? page["items"] : [];
   return {
     items: items.map(assertPantryItem),
-    nextCursor:
-      typeof page["nextCursor"] === "string" ? page["nextCursor"] : null,
+    nextCursor: typeof page["nextCursor"] === "string" ? page["nextCursor"] : null,
   };
 }
 
@@ -414,28 +436,23 @@ export async function consumePantryItem(
 ): Promise<PantryItem> {
   // Partial consume is NOT idempotency protected: callers must reconcile
   // (refetch) on unknown outcomes and never auto-replay this call.
-  const raw = await apiRequest<unknown>(
-    `/pantry/${encodeURIComponent(id)}/consume`,
-    { method: "POST", body: input, signal: signal ?? null },
-  );
+  const raw = await apiRequest<unknown>(`/pantry/${encodeURIComponent(id)}/consume`, {
+    method: "POST",
+    body: input,
+    signal: signal ?? null,
+  });
   return assertPantryItem(raw);
 }
 
 /** 204 remove. DELETE alias kept for contract parity. */
-export async function removePantryItem(
-  id: string,
-  signal?: AbortSignal | null,
-): Promise<void> {
+export async function removePantryItem(id: string, signal?: AbortSignal | null): Promise<void> {
   await apiRequest<void>(`/pantry/${encodeURIComponent(id)}/remove`, {
     method: "POST",
     signal: signal ?? null,
   });
 }
 
-export async function deletePantryItem(
-  id: string,
-  signal?: AbortSignal | null,
-): Promise<void> {
+export async function deletePantryItem(id: string, signal?: AbortSignal | null): Promise<void> {
   await apiRequest<void>(`/pantry/${encodeURIComponent(id)}/remove`, {
     method: "DELETE",
     signal: signal ?? null,
@@ -456,9 +473,7 @@ export async function getBasketSummary(
 // Current user / profile endpoints (see ownership note at top)
 // ---------------------------------------------------------------------------
 
-export async function getCurrentUser(
-  signal?: AbortSignal | null,
-): Promise<CurrentUser> {
+export async function getCurrentUser(signal?: AbortSignal | null): Promise<CurrentUser> {
   const raw = await apiRequest<unknown>("/users/me", {
     signal: signal ?? null,
   });
@@ -466,13 +481,7 @@ export async function getCurrentUser(
 }
 
 export type ProfilePatchInput = Partial<
-  Pick<
-    UserProfile,
-    | "timezone"
-    | "dietaryPreferences"
-    | "excludedIngredients"
-    | "preferencesJson"
-  >
+  Pick<UserProfile, "timezone" | "dietaryPreferences" | "excludedIngredients" | "preferencesJson">
 >;
 
 export async function updateUserProfile(
@@ -487,10 +496,20 @@ export async function updateUserProfile(
   return assertProfile(raw);
 }
 
-/** Preference reset — not account deletion. Resolves on 204. */
-export async function resetUserProfile(
+export async function updateUserSubscription(
+  active: boolean,
   signal?: AbortSignal | null,
-): Promise<void> {
+): Promise<UserSubscription> {
+  const raw = await apiRequest<unknown>("/users/me/subscription", {
+    method: "PATCH",
+    body: { active },
+    signal: signal ?? null,
+  });
+  return assertSubscription(assertRecord(raw, "subscription")["subscription"]);
+}
+
+/** Preference reset — not account deletion. Resolves on 204. */
+export async function resetUserProfile(signal?: AbortSignal | null): Promise<void> {
   await apiRequest<void>("/users/me/profile", {
     method: "DELETE",
     signal: signal ?? null,
@@ -517,10 +536,7 @@ export function isDateOnlyString(value: string): boolean {
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
-const MONTHS = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /**
  * Format a date-only "YYYY-MM-DD" string as "Oct 6" WITHOUT constructing a
@@ -558,10 +574,7 @@ export function formatQuantityDisplay(value: string): string {
  * Append a cursor page, replacing items whose id already exists (server
  * state may have changed between pages) and honouring cursor resets.
  */
-export function appendPantryPage(
-  current: PantryItem[],
-  page: PantryPage,
-): PantryItem[] {
+export function appendPantryPage(current: PantryItem[], page: PantryPage): PantryItem[] {
   const seen = new Set(page.items.map((item) => item.id));
   return [...current.filter((item) => !seen.has(item.id)), ...page.items];
 }
@@ -572,8 +585,6 @@ export function shouldRetryRead(error: unknown, attempt: number): boolean {
   if (attempt >= 1) return false;
   return (
     error instanceof ApiError &&
-    (error.code === "NETWORK_ERROR" ||
-      error.code === "TIMEOUT" ||
-      error.code === "GATEWAY_ERROR")
+    (error.code === "NETWORK_ERROR" || error.code === "TIMEOUT" || error.code === "GATEWAY_ERROR")
   );
 }

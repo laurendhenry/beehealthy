@@ -47,6 +47,14 @@ export interface UserProfile {
   preferencesJson: Record<string, unknown>;
 }
 
+export interface UserSubscription {
+  plan: "free" | "paid";
+  status: "inactive" | "active";
+  active: boolean;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+}
+
 /** `GET /users/me` response. */
 export interface UserMeResponse {
   id: string;
@@ -54,6 +62,15 @@ export interface UserMeResponse {
   email: string;
   image: string | null;
   profile: UserProfile;
+  subscription: UserSubscription;
+}
+
+export interface UpdateSubscriptionRequest {
+  active: boolean;
+}
+
+export interface UserSubscriptionResponse {
+  subscription: UserSubscription;
 }
 
 /** `PUT /users/me/profile` request: full replacement (omitted fields default). */
@@ -149,8 +166,7 @@ export function toAuthSession(value: unknown): AuthSession | null {
       id: userRecord["id"],
       name: userRecord["name"],
       email: userRecord["email"],
-      image:
-        typeof userRecord["image"] === "string" ? userRecord["image"] : null,
+      image: typeof userRecord["image"] === "string" ? userRecord["image"] : null,
     },
     session: {
       id: sessionRecord["id"],
@@ -166,10 +182,7 @@ export function toAuthSession(value: unknown): AuthSession | null {
  * The auth provider notifies `onSessionInvalidated` subscribers on true so
  * a prior user's data never reappears.
  */
-export function isAccountSwitch(
-  prev: AuthSession | null,
-  next: AuthSession | null,
-): boolean {
+export function isAccountSwitch(prev: AuthSession | null, next: AuthSession | null): boolean {
   const prevId = prev?.user.id ?? null;
   if (prevId === null) return false;
   return prevId !== (next?.user.id ?? null);
