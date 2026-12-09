@@ -45,4 +45,4 @@ Offline tests validate contracts and recovery behavior; they do **not** prove a 
 
 The backend must be deployed with migrations applied and runtime secrets available. Browser origins need credentialed API CORS and Better Auth trusted origins; native auth needs the `beehealthy://` scheme. S3 must permit the signed upload's required headers for browser clients. Cross-site browser cookie restrictions may require same-site domain configuration. Catalog matching/swaps require actual catalog data and any configured server-side USDA credentials.
 
-See `../frontend-integration-plan.md` for contract details and the live acceptance checklist. Account deletion, recipes, meal logging, and persistent offline drafts are not implemented backend capabilities.
+See `../frontend-integration-plan.md` for contract details and the live acceptance checklist. Account deletion, meal logging, and persistent offline drafts are not implemented backend capabilities. Recipe suggestions are limited to users with an active subscription.

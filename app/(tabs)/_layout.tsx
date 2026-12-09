@@ -80,6 +80,16 @@ export default function TabsLayout() {
           ),
         }}
       />
+
+      <Tabs.Screen
+        name="recipes"
+        options={{
+          title: "Recipes",
+          tabBarIcon: ({ color, focused }) => (
+            <TabSymbol symbol="utensils" color={color} focused={focused} />
+          ),
+        }}
+      />
     </Tabs>
   );
 }

@@ -334,10 +334,15 @@ export default function ProfileScreen() {
                     }}
                     disabled={subscriptionSaving || loading}
                     trackColor={{ false: colors.track, true: colors.primary }}
-                    thumbColor={colors.surface}
+                    thumbColor={subscription?.active ? colors.muted : colors.surface}
                     ios_backgroundColor={colors.track}
                     accessibilityLabel="Active paid plan"
                     testID="profile-subscription"
+                    {...(Platform.OS === "web"
+                      ? ({
+                          activeThumbColor: "#FFFFFF",
+                        } as any)
+                      : {})}
                   />
                 </View>
                 {subscriptionSaving ? <Text style={styles.planHint}>Updating plan…</Text> : null}
